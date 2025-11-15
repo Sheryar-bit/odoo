@@ -630,6 +630,7 @@ class CrmLead(models.Model):
           * same commercial entity;
         """
         SEARCH_RESULT_LIMIT = 21
+        company_domain = [('company_id', 'in', self.env.companies.ids)]
 
         def return_if_relevant(model_name, domain):
             """ Returns the recordset obtained by performing a search on the provided
@@ -644,7 +645,8 @@ class CrmLead(models.Model):
             the lead could be escalated to managers.
             """
             model = self.env[model_name].with_context(active_test=False)
-            res = model.search(domain, limit=SEARCH_RESULT_LIMIT)
+            # Restrict searches to the companies accessible in the current environment
+            res = model.search(domain + company_domain, limit=SEARCH_RESULT_LIMIT)
             return res if len(res) < SEARCH_RESULT_LIMIT else model
 
         for lead in self:
@@ -662,9 +664,11 @@ class CrmLead(models.Model):
                 ])
             # check for "same commercial entity" duplicates
             if lead.partner_id and lead.partner_id.commercial_partner_id:
-                duplicate_lead_ids |= lead.with_context(active_test=False).search(common_lead_domain + [
-                    ("partner_id", "child_of", lead.partner_id.commercial_partner_id.ids)
-                ])
+                duplicate_lead_ids |= lead.with_context(active_test=False).search(
+                    common_lead_domain + [
+                        ("partner_id", "child_of", lead.partner_id.commercial_partner_id.ids)
+                    ] + company_domain
+                )
             # check the phone number duplicates, based on phone_sanitized. Only
             # exact matches are found, and the single one stored in phone_sanitized
             # in case phone is set.
@@ -672,6 +676,10 @@ class CrmLead(models.Model):
                 duplicate_lead_ids |= return_if_relevant('crm.lead', common_lead_domain + [
                     ('phone_sanitized', '=', lead.phone_sanitized)
                 ])
+
+            # Ensure duplicate results respect company access even if some searches
+            # were done with elevated privileges.
+            duplicate_lead_ids = duplicate_lead_ids.filtered_domain([('company_id', 'in', self.env.companies.ids)])
 
             lead.duplicate_lead_ids = duplicate_lead_ids + lead
             lead.duplicate_lead_count = len(duplicate_lead_ids)
